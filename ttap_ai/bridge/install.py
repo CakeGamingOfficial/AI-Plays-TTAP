@@ -43,6 +43,7 @@ def _record(owner, name, describe):
 
 def _install_recorders():
     from otp.avatar.Avatar import Avatar
+    from toontown.toon.DistributedToon import DistributedToon
     from toontown.toon.LocalToon import LocalToon
     from toontown.toon.ElevatorNotifier import ElevatorNotifier
     from . import world
@@ -61,11 +62,13 @@ def _install_recorders():
         world.log_event(f"[item from {'myself' if is_local else player}] {text}")
 
     _record(Avatar, "setChatAbsolute", speech)
-    _record(Avatar, "displayTalk", speech)
+    _record(DistributedToon, "displayTalk", speech)
     _record(Avatar, "setPageChat", pages)
     _record(LocalToon, "showReward", item)
     _record(LocalToon, "sendArchipelagoMessages",
             lambda self, messages: [world.log_event(f"[archipelago] {m}") for m in messages])
+    _record(LocalToon, "displayTalkWhisper",
+            lambda self, sender, name, text, *_, **__: world.log_event(f"[whisper] {name}: {text}"))
     _record(LocalToon, "displayWhisper",
             lambda self, sender, text, *_, **__: world.log_event(f"[whisper] {text}"))
     _record(ElevatorNotifier, "showMe",
@@ -98,7 +101,7 @@ def install(port):
 
 
 def _build(port):
-    from . import activities, battle, login, move, ui, world
+    from . import activities, battle, login, move, teammate, ui, world
     from .core import Bridge
     bridge = Bridge(port, {
         "ping": lambda: "pong",
@@ -130,6 +133,8 @@ def _build(port):
         "battle_auto": battle.auto,
         "battle_wait": battle.wait_turn,
         "reflex": battle.reflex,
+        "teammate_status": teammate.status,
+        "teammate_join": teammate.join,
         "fight": battle.start,
         "enter_game": login.enter_game,
         "connect_archipelago": login.connect_archipelago,

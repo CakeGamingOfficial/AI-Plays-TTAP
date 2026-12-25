@@ -67,7 +67,7 @@ def start_servers(game_dir, python, log_dir):
 def start_client(game_dir, python, log_dir, player, server, port):
     env = {"TTOFF_LOGIN_TOKEN": player, "TTOFF_GAME_SERVER": server,
            "TTAP_BRIDGE_PORT": str(port)}
-    return _spawn([python, str(HERE / "launch_client.py")], game_dir, log_dir, "client", env)
+    return _spawn([python, str(HERE / "launch_client.py")], game_dir, log_dir, f"client-{port}", env)
 
 
 def stop(processes):

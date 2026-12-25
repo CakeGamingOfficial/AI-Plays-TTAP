@@ -73,6 +73,9 @@ def phase():
         minigame = cr.doFind("inigame") if hasattr(cr, "doFind") else None
         if minigame is not None and getattr(base, "localAvatar", None):  # noqa: F821
             return "minigame"
+        hood = getattr(getattr(cr, "playGame", None), "hood", None)
+        if hood is not None and fsm_state(hood) == "purchase":
+            return "minigame_shop"
         return names.get(login, "loading" if login in ("playingGame", "waitForSetAvatarResponse")
                          else login)
     state = fsm_state(place()) or "loading"
@@ -429,7 +432,7 @@ def status():
     """The compact snapshot handed to the AI after every action."""
     now = phase()
     out = {"phase": now}
-    if now in ("starting", "loading", "choose_toon", "make_a_toon", "minigame") \
+    if now in ("starting", "loading", "choose_toon", "make_a_toon", "minigame", "minigame_shop") \
             or getattr(base, "localAvatar", None) is None:  # noqa: F821
         return out
     avatar, here = toon(), place()

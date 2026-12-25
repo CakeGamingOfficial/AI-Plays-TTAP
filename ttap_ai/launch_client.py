@@ -22,6 +22,14 @@ if __name__ == "__main__":
     folder = Filename.fromOsSpecific(os.path.dirname(os.path.abspath(panda3d.__file__)))
     loadPrcFileData("ttap-ai", f"plugin-path {folder}")
 
+    # The client can send crash reports to the game's developers. Not from here: an error
+    # caused by the bridge would only waste their time.
+    try:
+        import sentry_sdk
+        sentry_sdk.init = lambda *_, **__: None
+    except ImportError:
+        pass
+
     from ttap_ai.bridge.install import install
 
     install(int(os.environ.get("TTAP_BRIDGE_PORT", "7300")))

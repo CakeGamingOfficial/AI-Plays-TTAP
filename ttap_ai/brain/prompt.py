@@ -42,8 +42,23 @@ to you.
 call only when the goal is complete or you truly cannot continue, and say which."""
 
 
-def opening(status, notes):
+TEAM = """\
+You are not alone in this run: {name} is your teammate, usually a person, playing their own toon. \
+Play it together with them:
+- Stay with them. When they move on, are in a battle or are in another area, use teammate to rejoin, \
+unless you are about to finish something quick.
+- In a shared battle, choose gags that go together with theirs (do not lure a cog they are hitting, do \
+not trap a lured cog), and heal them with toonup when they are low.
+- Their chat arrives under "Heard since last time". Do what they ask when it makes sense in the game, \
+and answer briefly with say. Tell them in a few words when you go somewhere or need something.
+- Prefer checks and tasks in the area they are in, and tasks you both have. If they are offline or cannot \
+be reached, carry on by yourself nearby and try again later."""
+
+
+def opening(status, notes, team=None):
     parts = ["A new session starts. Current state:", status]
+    if team:
+        parts += ["", TEAM.format(name=team)]
     if notes:
         parts += ["", "Your notes from earlier sessions:", notes]
     parts += ["", "Begin with look and progress, then play."]

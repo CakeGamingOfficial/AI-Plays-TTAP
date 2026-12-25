@@ -17,20 +17,22 @@ class AgentError(Exception):
 
 
 class Agent:
-    def __init__(self, game, model, effort, max_turns, notes_path, log_path, client=None, out=print):
+    def __init__(self, game, model, effort, max_turns, notes_path, log_path, client=None, out=print,
+                 team=None):
         self.game = game
         self.model, self.effort, self.max_turns = model, effort, max_turns
         self.notes_path, self.log_path = notes_path, log_path
         self.client = client or anthropic.Anthropic(max_retries=5)
         self.out = out
-        self.toolbox = Toolbox(game, notes_path)
+        self.team = team
+        self.toolbox = Toolbox(game, notes_path, team)
         self.messages = []
         self.tokens = {"input": 0, "cached": 0, "output": 0}
 
     # -- the loop -------------------------------------------------------------
     def run(self):
         notes = self.notes_path.read_text(encoding="utf-8") if self.notes_path.exists() else ""
-        self._add_user(prompt.opening(json.dumps(self.game.call("status")), notes))
+        self._add_user(prompt.opening(json.dumps(self.game.call("status")), notes, self.team))
         turns = idle = failures = 0
         while not self.max_turns or turns < self.max_turns:
             turns += 1

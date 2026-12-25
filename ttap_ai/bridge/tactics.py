@@ -8,6 +8,7 @@ def choose(battle, gags, me_laff):
     usable = [g for g in gags if g["have"] > 0]
     if not cogs:
         return {"action": "pass"}
+    friends = [t for t in battle["toons"] if not t["me"] and t["laff"] > 0]
     best = (0.0, {"action": "pass"})
 
     def offer(score, gag, target=None):
@@ -31,7 +32,7 @@ def choose(battle, gags, me_laff):
                     if cog.get("immune") or (track == "drop" and cog.get("lured")):
                         continue
                     offer(_worth(power, cog) * sure, gag, cog["id"])
-        elif track == "trap" and lures and len(cogs) <= 2:
+        elif track == "trap" and lures:
             # Worth it only as the first half of trap + lure.
             for cog in cogs:
                 if not cog.get("lured") and not cog.get("trapped") and not cog.get("immune"):
@@ -43,7 +44,7 @@ def choose(battle, gags, me_laff):
                 if gag["hits_all"]:
                     gain = sum(_worth(trap_power, c) if c.get("trapped") else 2.0 * c.get("level", 1)
                                for c in fresh)
-                if traps or cog.get("trapped") or any(g["track"] in ("throw", "squirt") for g in usable):
+                if any(c.get("trapped") for c in (fresh if gag["hits_all"] else [cog])) or any(g["track"] in ("throw", "squirt") for g in usable) or friends:
                     offer(gain * sure, gag, None if gag["hits_all"] else cog["id"])
         elif track == "toonup":
             for toon in battle["toons"]:
@@ -52,7 +53,9 @@ def choose(battle, gags, me_laff):
                     offer(min(missing, power) * 0.8 * sure, gag, None if gag["hits_all"] else toon["id"])
     if best[1]["action"] == "pass" and not any(
             g["track"] in ("sound", "throw", "squirt", "drop") for g in usable) and not (lures and traps):
-        return {"action": "run"}        # nothing left that hurts a cog
+        # Nothing left that hurts a cog. Do not abandon a teammate unless about to go sad.
+        if not friends or me_laff <= 6:
+            return {"action": "run"}
     return best[1]
 
 

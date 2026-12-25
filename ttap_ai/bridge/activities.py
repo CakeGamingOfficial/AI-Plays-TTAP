@@ -71,19 +71,29 @@ def talk(ident):
     _last_talk["npc"] = ident
     if not type(thing).__name__.startswith("DistributedNPC"):
         raise GameError(f"{ident} is not an NPC")
+    start = world.recent_events()["last"]
+
+    def said():
+        return [e for e in world.recent_events(start)["events"] if e.startswith(thing.getName() + ": ")]
 
     def engaged():
-        return world.phase() not in world.SETTLED or _menu() is not None
-    for attempt in range(3):
+        # With nothing to offer, an NPC says one line and lets go within a frame.
+        return world.phase() not in world.SETTLED or _menu() is not None or bool(said())
+    for _ in range(3):
+        # Collisions only fire on entry, so step away first when already close.
+        yield from _step_off(ident, 7.5)
+        if engaged():
+            return (yield from converse())
         arrived, reason = yield from move.walk(
             lambda: tuple(world.locate(ident)[1]), 1.0, True, ident, engaged, 60)
         if not engaged():
             yield from move.push(world.locate(ident)[1], 1.5, engaged)
-        yield from battle._wait(engaged, 1.5)
+        yield from battle._wait(engaged, 2.0)
         if engaged():
-            return (yield from converse())
-        # Collisions only fire on entry, so step away before trying again.
-        yield from move.press_keys(["reverse"], 0.8)
+            reply = yield from converse()
+            if said() and not reply.get("said"):
+                reply["said"] = said()
+            return reply
     return {"menu": None, "reason": f"no answer ({reason})", **world.status()}
 
 
@@ -143,6 +153,13 @@ def restock(ident=None, powerful=False):
     return {"jellybeans_spent": spent, "note": note, **world.status()}
 
 
+def _step_off(ident, reach=4.0):
+    """The game reacts to walking *into* something, so back away if already there."""
+    goal, here = world.locate(ident)[1], world.toon().getPos(render)  # noqa: F821
+    if math.hypot(goal[0] - here[0], goal[1] - here[1]) < reach:
+        yield from move.press_keys(["reverse"], 0.9)
+
+
 # -- interacting with anything -----------------------------------------------------
 def interact(ident):
     """Does the obvious thing with an entity."""
@@ -168,6 +185,9 @@ def interact(ident):
 
     def changed():
         return target() is None or (world.phase(), world.place()) != before
+    yield from _step_off(ident)
+    if changed():
+        return {"reason": "used it", "changed": True, **world.status()}
     arrived, reason = yield from move.walk(target, 0.5, kind != "battle", ident, changed, 90)
     if not changed():
         goal = target()
@@ -191,7 +211,8 @@ def ride(seconds=90):
         fight = world.my_battle()
         if fight is not None and world.fsm_state(fight.townBattle) == "Attack":
             break
-        calm = calm + 1 if now in ("walk", "choose_toon", "make_a_toon", "minigame", "purchase") else 0
+        calm = calm + 1 if now in ("walk", "choose_toon", "make_a_toon", "minigame", "minigame_shop",
+                                     "purchase") else 0
         if calm > 20:
             break
         yield
@@ -211,9 +232,13 @@ def sit_down(ident):
     spot, _ = world.locate(ident)
     if spot.avId:
         raise GameError("somebody is already fishing there")
-    yield from move.walk(lambda: tuple(world.locate(ident)[1]), 0.5, True, ident,
-                         lambda: world.phase() not in world.SETTLED, 90)
-    yield from battle._wait(lambda: _my_spot() is not None, 6)
+    for _ in range(2):
+        yield from _step_off(ident)
+        yield from move.walk(lambda: tuple(world.locate(ident)[1]), 0.5, True, ident,
+                             lambda: world.phase() not in world.SETTLED, 90)
+        yield from battle._wait(lambda: _my_spot() is not None, 4)
+        if _my_spot() is not None or world.phase() not in world.SETTLED:
+            break
     if _my_spot() is None:
         return {"fishing": False, "events": world.recent_events()["events"][-3:], **world.status()}
     yield from move.sleep(2.0)
@@ -257,7 +282,7 @@ def fish(casts=10, sell=True):
     full = False
     for _ in range(max(1, min(40, int(casts)))):
         ok = yield from battle._wait(
-            lambda: world.fsm_state(spot) in ("waiting", "reward", "sellFish"), 20)
+            lambda: world.fsm_state(spot) in ("waiting", "reward", "sellFish", "fishing"), 20)
         if not ok or _my_spot() is None:
             break
         if avatar.isFishTankFull():
@@ -285,7 +310,13 @@ def fish(casts=10, sell=True):
         spot.power = shot[1]
         spot.angleNP.setH(max(-45, min(45, shot[2])))
         spot.fsm.request("localCasting")
-        yield from battle._wait(lambda: world.fsm_state(spot) in ("reward", "waiting", "leaving"), 25)
+        # A miss leaves the bobber floating until the next cast: give passers-by a moment.
+        bite = yield from battle._wait(
+            lambda: world.fsm_state(spot) in ("waitForAI", "reward", "waiting", "leaving"), 9)
+        if not bite:
+            caught.append("no bite")
+            continue
+        yield from battle._wait(lambda: world.fsm_state(spot) in ("reward", "waiting", "leaving"), 10)
         yield from move.sleep(0.7)
         panel = getattr(spot, "fishPanel", None)
         label = ""

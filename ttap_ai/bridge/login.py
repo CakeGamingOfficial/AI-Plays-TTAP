@@ -12,8 +12,8 @@ def _chooser():
 def enter_game(slot=0, name=None):
     """Picks the toon in a slot, or makes a random new one if the slot is empty."""
     yield from battle._wait(lambda: world.phase() not in ("starting", "loading"), 60)
-    if getattr(base, "localAvatar", None) and world.place():  # noqa: F821
-        return world.status()
+    if getattr(base, "localAvatar", None):  # noqa: F821
+        return (yield from _back_to_world())
     ready = yield from battle._wait(
         lambda: world.phase() == "make_a_toon" or (_chooser() and getattr(_chooser(), "panelList", None)), 60)
     if not ready:
@@ -30,6 +30,21 @@ def enter_game(slot=0, name=None):
     if world.phase() == "make_a_toon":
         yield from _make_toon(name)
     yield from battle._wait(lambda: world.place() is not None, 60)
+    yield from move.settle()
+    return world.status()
+
+
+def _back_to_world():
+    """The toon is already playing; finish a minigame or its shop if one is open."""
+    end = time.monotonic() + 200
+    while world.place() is None:
+        if time.monotonic() > end:
+            raise GameError(f"the toon did not come back to Toontown (phase: {world.phase()})")
+        if world.phase() == "minigame_shop":
+            leave = next((w for w in ui.widgets() if "exit back" in ui.describe(w)["text"].lower()), None)
+            if leave:
+                ui.press(leave)
+        yield from move.sleep(1.5)
     yield from move.settle()
     return world.status()
 
@@ -81,6 +96,10 @@ def connect_archipelago(slot, address, password=None):
     base.talkAssistant.sendOpenTalk(f"~ap connect {address}")  # noqa: F821
     ok = yield from battle._wait(lambda: bool(avatar.slotData), 30)
     if not ok:
-        raise GameError(f"Archipelago did not answer: {world.recent_events()['events'][-5:]}")
+        said = world.recent_events()["events"][-5:]
+        if any("new seed" in line for line in said):
+            raise GameError("this toon belongs to another seed; use a different --toon slot "
+                            "(or type ~ap reset in the game to wipe this toon's progress)")
+        raise GameError(f"Archipelago did not answer: {said}")
     yield from move.sleep(2.0)
     return world.status()

@@ -60,6 +60,9 @@ TOOLS = [
           {"button": {"type": "string", "description": "Button id or text"}}, ["button"]),
     _tool("type_text", "Type into a text box found with read_screen and press Enter.",
           {"box": {"type": "string"}, "text": {"type": "string"}}, ["box", "text"]),
+    _tool("teammate", "Go to another player, by walking or by teleporting as from the friends list, and "
+                      "join their battle if they are in one.",
+          {"name": {"type": "string", "description": "Their toon's name; default: your teammate"}}),
     _tool("keys", "Hold movement keys, for minigames, facilities and bosses, or when stuck. "
                   "forward, reverse, turnLeft, turnRight, jump; other names are sent as key presses.",
           {"keys": {"type": "array", "items": {"type": "string"}},
@@ -101,8 +104,9 @@ def validate(name, given):
 class Toolbox:
     """Runs tool calls against the game."""
 
-    def __init__(self, game, notes_path):
+    def __init__(self, game, notes_path, team=None):
         self.game = game
+        self.team, self.team_seen = team, None
         self.notes_path = notes_path
         self.seen_events = game.call("events")["last"]
         game.call("reflex", on=True)
@@ -122,7 +126,29 @@ class Toolbox:
             return [{"type": "image", "source": {"type": "base64", **result}}], False
         text = result if isinstance(result, str) else json.dumps(result, ensure_ascii=False,
                                                                 separators=(",", ":"))
-        return text + self._news(), failed
+        return text + self._team_news() + self._news(), failed
+
+    def _teammate(self, name=None):
+        name = name or self.team
+        if not name:
+            raise BridgeError("say which player: name is missing")
+        return self.game.call("teammate_join", name=name)
+
+    def _team_news(self):
+        """One line about the teammate, only when something about them changed."""
+        if not self.team:
+            return ""
+        try:
+            state = self.game.call("teammate_status", name=self.team)
+        except BridgeError as error:
+            state = {"problem": str(error)}
+        seen = {k: v for k, v in state.items() if k != "distance" or v > 40}
+        if "distance" in seen:
+            seen["distance"] = "far"
+        if seen == self.team_seen:
+            return ""
+        self.team_seen = seen
+        return "\n\nTeammate: " + json.dumps(state, ensure_ascii=False, separators=(",", ":"))
 
     def _news(self):
         news = self.game.call("events", since=self.seen_events)
@@ -132,7 +158,7 @@ class Toolbox:
 
     def _look(self, radius=150, kinds=None):
         out = {"status": self.game.call("status")}
-        if out["status"]["phase"] in ("starting", "loading", "choose_toon", "make_a_toon", "minigame"):
+        if out["status"]["phase"] in ("starting", "loading", "choose_toon", "make_a_toon", "minigame", "minigame_shop"):
             return out
         out["tasks"] = self.game.call("tasks")
         around = self.game.call("entities", radius=radius, kinds=kinds)

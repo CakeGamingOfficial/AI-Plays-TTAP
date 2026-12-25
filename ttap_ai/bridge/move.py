@@ -167,6 +167,8 @@ def walk(target, stop=1.0, avoid_cogs=True, ignore=None, until=None, limit=120):
             if (pos - anchor).length() > 0.7:
                 anchor, last_progress = pos, now
             elif now - last_progress > 0.8:
+                if gap < 6.5 and level and stop >= 0.5 and ignore is not None:
+                    return True, "touching it"       # doors and props are solid
                 stuck += 1
                 yield from _unstick(avatar, chart, pos, heading, stuck)
                 anchor, last_progress = avatar.getPos(render), time.monotonic()  # noqa: F821

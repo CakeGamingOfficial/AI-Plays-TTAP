@@ -1,6 +1,7 @@
 """Command line: python -m ttap_ai {game,play,call,autopilot}"""
 import argparse
 import json
+import re
 import signal
 import sys
 import time
@@ -64,13 +65,23 @@ def _prepare(game, args):
     return state
 
 
+def _notes_path(game, args):
+    """Notes belong to one seed and player: what is true in one run misleads in the next."""
+    if args.notes:
+        return Path(args.notes)
+    seed = game.call("progress").get("options", {}).get("seed", "offline")
+    name = f"{seed}-{args.ap_slot or f'toon{args.toon}'}"
+    return Path("notes") / (re.sub(r"[^A-Za-z0-9_-]+", "_", name) + ".md")
+
+
 def _play(args):
     from .brain.agent import Agent, AgentError
     game = _connect(args)
     try:
         _prepare(game, args)
         Agent(game, model=args.model, effort=args.effort, max_turns=args.max_turns,
-              notes_path=Path(args.notes), log_path=Path(args.log)).run()
+              notes_path=_notes_path(game, args), log_path=Path(args.log or f"logs/play-{args.port}.jsonl"),
+              team=args.team).run()
     except AgentError as error:
         print(error, file=sys.stderr)
         return 1
@@ -132,9 +143,10 @@ def main(argv=None):
     run_options(play)
     play.add_argument("--model", default="claude-opus-5-6")
     play.add_argument("--effort", default="medium", choices=("low", "medium", "high", "xhigh", "max"))
+    play.add_argument("--with", dest="team", metavar="TOON", help="name of a toon to play together with")
     play.add_argument("--max-turns", type=int, default=0, help="stop after this many replies (0: no limit)")
-    play.add_argument("--notes", default="notes.md", help="the AI's own long-term notes")
-    play.add_argument("--log", default="logs/play.jsonl", help="record of every action")
+    play.add_argument("--notes", help="file for the AI's long-term notes (default: one per seed in notes/)")
+    play.add_argument("--log", help="record of every action (default: logs/play-PORT.jsonl)")
     play.set_defaults(run=_play)
 
     auto = commands.add_parser("autopilot", help="simple scripted player, needs no API access")
