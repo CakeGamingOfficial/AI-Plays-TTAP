@@ -44,6 +44,18 @@ running, leave out `--servers` and pass `--server ADDRESS`.
 | `--max-turns N` | Stop after N replies, to limit cost |
 | `--ap-password` | Password of the multiworld |
 
+### On Windows
+
+Install the game's [Panda3D build](https://github.com/toontown-archipelago/panda3d/releases/latest) and start the
+game once with its own scripts in `launch\windows`, which installs what it needs. Then close it, servers included,
+and use the game's Python for everything here. Adjust the path if you installed Panda3D elsewhere:
+
+    C:\Panda3D-1.11.0-x64\python\ppython.exe -m pip install -r requirements.txt
+    C:\Panda3D-1.11.0-x64\python\ppython.exe -m ttap_ai game --game-dir C:\path\to\toontown-archipelago --servers
+    C:\Panda3D-1.11.0-x64\python\ppython.exe -m ttap_ai play --ap-slot "Your Slot" --ap-address archipelago.gg:12345
+
+This program was tested on Linux only. Windows should work but has not been tried.
+
 **A new seed needs a new toon.** The game ties a toon to one seed, so pick another `--toon` slot (or type
 `~ap reset` in the game, which wipes that toon). The AI keeps separate notes for each seed in `notes/`.
 

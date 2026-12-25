@@ -37,7 +37,9 @@ def find_python(game_dir, explicit=None):
 def _spawn(command, cwd, log_dir, name, env):
     log_dir.mkdir(parents=True, exist_ok=True)
     with open(log_dir / f"{name}.log", "w", encoding="utf-8") as log:
-        return subprocess.Popen(command, cwd=cwd, env={**os.environ, **env},
+        # Windows would write the logs in a legacy encoding, where many characters are an error.
+        output = {"PYTHONIOENCODING": "utf-8:replace", "PYTHONUNBUFFERED": "1"}
+        return subprocess.Popen(command, cwd=cwd, env={**os.environ, **output, **env},
                                 stdout=log, stderr=subprocess.STDOUT)
 
 
