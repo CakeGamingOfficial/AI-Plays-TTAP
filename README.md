@@ -46,15 +46,17 @@ running, leave out `--servers` and pass `--server ADDRESS`.
 
 ### On Windows
 
-Install the game's [Panda3D build](https://github.com/toontown-archipelago/panda3d/releases/latest) and start the
-game once with its own scripts in `launch\windows`, which installs what it needs. Then close it, servers included,
-and use the game's Python for everything here. Adjust the path if you installed Panda3D elsewhere:
+Tested on Windows with the game's Panda3D package in its own Python environment. You need Python 3.11 and the file
+ending in `win_amd64.whl` from the game's [Panda3D page](https://github.com/toontown-archipelago/panda3d/releases/latest).
+In this folder:
 
-    C:\Panda3D-1.11.0-x64\python\ppython.exe -m pip install -r requirements.txt
-    C:\Panda3D-1.11.0-x64\python\ppython.exe -m ttap_ai game --game-dir C:\path\to\toontown-archipelago --servers
-    C:\Panda3D-1.11.0-x64\python\ppython.exe -m ttap_ai play --ap-slot "Your Slot" --ap-address archipelago.gg:12345
+    py -3.11 -m venv venv
+    venv\Scripts\python -m pip install C:\path\to\panda3d-1.11.0-cp311-cp311-win_amd64.whl
+    venv\Scripts\python -m pip install -r C:\path\to\toontown-archipelago\requirements.txt -r requirements.txt
 
-This program was tested on Linux only. Windows should work but has not been tried.
+Then use `venv\Scripts\python` instead of `python` everywhere here, and tell `game` to use it too:
+
+    venv\Scripts\python -m ttap_ai game --game-dir C:\path\to\toontown-archipelago --python venv\Scripts\python.exe --servers
 
 **A new seed needs a new toon.** The game ties a toon to one seed, so pick another `--toon` slot (or type
 `~ap reset` in the game, which wipes that toon). The AI keeps separate notes for each seed in `notes/`.

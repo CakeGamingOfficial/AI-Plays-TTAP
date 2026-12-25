@@ -24,7 +24,8 @@ def check_game_dir(game_dir):
 def find_python(game_dir, explicit=None):
     """The Python 3.11 with the game's Panda3D: given, from PPYTHON_PATH, or ours."""
     if explicit:
-        return explicit
+        # The game runs from its own folder, so a relative path must be made absolute here.
+        return str(Path(explicit).absolute()) if Path(explicit).is_file() else explicit
     system = {"Windows": "windows", "Darwin": "darwin"}.get(platform.system(), "linux")
     hint = game_dir / "launch" / system / "PPYTHON_PATH"
     if hint.is_file():
