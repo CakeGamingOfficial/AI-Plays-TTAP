@@ -58,7 +58,7 @@ def safe_level(laff, power=99):
     """The highest cog level to pick a fight with. `power`: the damage of the best gag."""
     by_laff = next(level for most, level in ((19, 2), (27, 3), (36, 4), (46, 5), (56, 6), (66, 7),
                                              (80, 8), (95, 10), (999, 12)) if laff <= most)
-    by_power = 3 if power < 10 else 5 if power < 20 else 7 if power < 40 else 12
+    by_power = 0 if power <= 0 else 3 if power < 10 else 5 if power < 20 else 7 if power < 40 else 12
     return min(by_laff, by_power)
 
 

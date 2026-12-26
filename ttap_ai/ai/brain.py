@@ -92,10 +92,23 @@ class Brain:
         found = self.game.call("entities", kinds=list(kinds), radius=radius)
         return [e for e in found if not self.memory.resting(f"entity:{e['id']}")]
 
+    def attacks(self):
+        """(uses left, uses at most, strongest damage) of what can hurt a cog.
+        Traps only count together with a lure."""
+        gags = self.game.call("gags")
+        lures, traps = ([g for g in gags if g["track"] == track] for track in ("lure", "trap"))
+        direct = [g for g in gags if g["track"] in ("throw", "squirt", "sound", "drop")]
+        have, most = sum(g["have"] for g in direct), sum(g["max"] for g in direct)
+        power = max((g["power"] for g in direct), default=0)
+        if traps and lures:
+            have += min(sum(g["have"] for g in traps), sum(g["have"] for g in lures))
+            most += min(sum(g["max"] for g in traps), sum(g["max"] for g in lures))
+            power = max(power, *(g["power"] for g in traps))
+        return have, most, power
+
     def power(self):
-        """Damage of the strongest gag in stock."""
-        return max((g["power"] for g in self.game.call("gags")
-                    if g["have"] > 0 and g["track"] not in ("toonup", "lure", "trap")), default=0)
+        """Damage of the strongest attack the toon knows."""
+        return self.attacks()[2]
 
     # -- acts ------------------------------------------------------------------------------------
     def do(self, method, seconds=240, **params):
@@ -190,8 +203,8 @@ class Brain:
     # -- exploring --------------------------------------------------------------------------------
     def _weak(self, _):
         laff, most = self.state["laff"]
-        have, room = self.state["gags"]
-        return laff < max(8, most * 0.45) or have < min(8, room * 0.4)
+        have, room, _ = self.attacks()
+        return laff < max(8, most * 0.45) or have < min(6, room * 0.4)
 
     def _unstick(self, _):
         self.note("Nothing has changed for a while: starting over from a playground")

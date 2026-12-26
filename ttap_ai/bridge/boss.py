@@ -273,10 +273,9 @@ def _good_door(boss):
     return 1 if sloping or 0.65 <= left <= 0.84 or 0.28 <= left <= 0.48 else -1
 
 
-DOOR_SPOTS = [(0, y) for y in (12.5, 14, 17, 20, 23, 26, 30, 35)] + [
-    (side * x, y) for side in (1, -1) for x, y in ((5, 13), (6, 14), (8, 16), (10, 14), (10, 20))]
+DOOR_SPOTS = [(x, y) for y in (14.8, 16.5, 19, 23, 28, 35) for x in (0, 2.5, -2.5)]
 CHEST_SPOTS = [(side * x, y) for side in (1, -1)
-               for x, y in ((14, -6), (14, -11), (14, -16), (20, -8), (20, -14), (26, -10), (8, -14), (9, -18))] + [(0, -26)]
+               for x, y in ((14, -6), (14, -11), (14, -16), (20, -8), (20, -14), (26, -10))] + [(0, -22), (3, -22), (-3, -22), (0, -26)]
 
 
 _splats = []        # what the toon's own pies hit, newest last
@@ -313,7 +312,7 @@ def _best_spot(boss, node, spots, code, centre):
 def vp(boss):
     """Pies: into the open tread doors to stun him, then at his chest."""
     insides, body = 4, 1
-    bad, thrown, dizzy = [], 0, False
+    bad, thrown, dizzy, tried = [], 0, False, None
     _listen_for_splats()
     while find() is boss and state(boss) in ("BattleThree", "NearVictory"):
         if not _free():
@@ -326,7 +325,7 @@ def vp(boss):
             continue
         node, sign, opened = boss.insidesANodePath, _good_door(boss), vp_open_door(boss)
         if _dizzy(boss) != dizzy:
-            dizzy, bad, thrown = _dizzy(boss), [], 0
+            dizzy, bad, thrown, tried = _dizzy(boss), [], 0, None
         if dizzy:
             code, spots = body, CHEST_SPOTS
             busy = lambda: _dizzy(boss)  # noqa: E731
@@ -339,12 +338,17 @@ def vp(boss):
             beside = math.copysign(14, here[0]), sign * 8
             if math.dist((here[0], here[1]), beside) > 3:
                 yield from _circle(boss, node, beside, lambda: _dizzy(boss) or _gears(boss))
-            thrown = 0
+            thrown, bad, tried = 0, [], None
             yield
             continue
         centre = render.getRelativePoint(node, (0, 0, 3))  # noqa: F821
 
         def shot():
+            here = node.getRelativePoint(world.toon(), (0, 0, 0))  # noqa: B023
+            if code == body and abs(here[0]) < 8 and here[1] > -20:  # noqa: B023
+                return None     # so close behind him the swaying body gets in the way
+            if code == insides and abs(here[1]) < 13.8:  # noqa: B023
+                return None     # his electric treads would touch the toon when he rolls
             found = aim(boss, centre, code)  # noqa: B023
             return found if found and found[2] > (1 if code == insides else 4) else None  # noqa: B023
         stale = thrown > 1 and code not in _splats[-3:]
@@ -358,10 +362,13 @@ def vp(boss):
                 yield       # did it stun him? then run for his chest at once
         else:
             thrown = 0
-            spots = [s for s in spots if all(math.dist(s, b) > 5 for b in bad)]
+            if tried and shot() is None and not _gears(boss):
+                bad.append(tried)       # looked good from afar, but there is no throw here
+            spots = [s for s in spots if all(math.dist(s, b) > 2.2 for b in bad)]
             spot = yield from _best_spot(boss, node, spots, code, centre)
+            tried = spot
             if spot:
-                yield from _circle(boss, node, spot, lambda: not busy() or (not bad and (shot() or (0, 0, 0))[2] >= 4))  # noqa: B023
+                yield from _circle(boss, node, spot, lambda: not busy() or (not bad and (shot() or (0, 0, 0))[2] >= 3.5))  # noqa: B023
         yield
 
 
@@ -440,20 +447,205 @@ def _landing(boss, crane, thing):
     head = render.getRelativePoint(boss.neck, (2, 0, 0))  # noqa: F821
     velocity = render.getRelativeVector(  # noqa: F821
         crane.bottomLink, crane.bottomLink.node().getPhysicsObject().getVelocity()) * 1.5
-    start = thing.getPos(render)  # noqa: F821
-    speed, miss = velocity.length(), 1e9
-    for n in range(1, 40):
-        t = n * 0.04
+    start, miss, impact = thing.getPos(render), 1e9, 0.0  # noqa: F821
+    for n in range(1, 50):
+        t = n * 0.03
         point = (start[0] + velocity[0] * t, start[1] + velocity[1] * t,
-                 start[2] + 4 + velocity[2] * t - 16 * t * t)
+                 start[2] + 4 + velocity[2] * t - GRAVITY / 2 * t * t)
         if point[2] < 4:
             break
-        miss = min(miss, math.dist(point, head))
-    return min(1.0, speed ** 1.75 / 466.475), miss
+        gap = math.dist(point, head)
+        if gap < miss:
+            speed = math.hypot(velocity[0], velocity[1], velocity[2] - GRAVITY * t)
+            miss, impact = gap, min(1.0, speed ** 1.75 / 466.475)
+    return impact, miss
+
+
+def _aim_crane(crane, point, near=1.0):
+    """Moves the magnet over a point. True once it is there."""
+    angle, slide = _polar(crane, point)
+    turn, push = angle - crane.arm.getH(), slide - crane.crane.getY()
+    sideways = 0 if abs(turn) < near * 2 else -math.copysign(1, turn)
+    vertical = 0 if abs(push) < near else math.copysign(1, push)
+    _crane_keys(vertical, sideways)
+    return not sideways and not vertical
+
+
+def _loose(thing):
+    return thing.state in ("Free", "Initial", "SlidingFloor", "Stunned", "Dropped", "Recovery")
+
+
+def _cargo(boss, crane):
+    """The best thing this crane can pick up now: a safe while he is dizzy, else a stunned goon."""
+    if boss.attackCode in (12, 0):
+        things = [s for n, s in boss.safes.items() if n and _loose(s)]
+    else:
+        things = [g for g in boss.goons if g.state in ("Stunned", "Recovery")]
+    things = [t for t in things if _reaches(crane, t.getPos(render))]  # noqa: F821
+    return min(things, key=lambda t: abs(_polar(crane, t.getPos(render))[0] - crane.arm.getH()),  # noqa: F821
+               default=None)
+
+
+def _operate(boss, crane):
+    """On the crane: pick things up and swing them at his head until there is nothing left to do."""
+    idle = time.monotonic()
+    try:
+        while _my_crane(boss) is crane and state(boss) == "BattleThree":
+            if crane.heldObject is not None:
+                yield from _swing(boss, crane)
+                idle = time.monotonic()
+                continue
+            thing = _cargo(boss, crane)
+            if thing is None:
+                _crane_keys()
+                _magnet(False)
+                if time.monotonic() - idle > (6 if boss.attackCode in (12, 0) else 0.5):
+                    break
+                yield
+                continue
+            if _aim_crane(crane, thing.getPos(render), 1.2) or crane.magnetOn:  # noqa: F821
+                _magnet(True)
+            yield
+    finally:
+        _crane_keys()
+        _magnet(False)
+        if _my_crane(boss) is crane:
+            messenger.send("escape")  # noqa: F821
+    yield from battle._wait(lambda: _my_crane(boss) is None and _free(), 4)
+
+
+def _swing(boss, crane):
+    """Pumps the cable like a playground swing and lets go when the flight ends at his head."""
+    thing, start, best = crane.heldObject, time.monotonic(), 0.0
+    way, since = -1, start
+    while crane.heldObject is thing and _my_crane(boss) is crane:
+        now = time.monotonic()
+        head = render.getRelativePoint(boss.neck, (2, 0, 0))  # noqa: F821
+        angle, _ = _polar(crane, head)
+        turn = angle - crane.arm.getH()
+        # In step with the pendulum: push the way the load is already swinging.
+        ahead = crane.arm.getRelativeVector(
+            crane.bottomLink, crane.bottomLink.node().getPhysicsObject().getVelocity())[1]
+        slide = crane.crane.getY()
+        if way < 0 and (slide < crane.craneMinY + 1 or (ahead > 2 and slide < crane.craneMaxY - 9)):
+            way, since = 1, now
+        elif way > 0 and slide > crane.craneMaxY - 0.5 and ahead < 0 and now - since > 0.8:
+            way, since = -1, now
+        _crane_keys(way, 0 if abs(turn) < 1.5 else -math.copysign(1, turn))
+        impact, miss = _landing(boss, crane, thing)
+        best = max(best, impact if miss < 3.5 else 0)
+        wanted = 0.75 if now - start < 7 else 0.55 if now - start < 14 else 0.2
+        if miss < 3.5 and impact >= wanted and now - start > 0.5:
+            _magnet(False)
+            _report("crane", f"let go: impact {impact:.2f}, miss {miss:.1f}, after {now - start:.1f} s")
+            break
+        if now - start > 25:
+            _magnet(False)
+            _report("crane", f"gave up: best impact on target {best:.2f}")
+            break
+        yield
+    _crane_keys()
+    yield from move.sleep(0.4)
+
+
+def _report(what, text):
+    """Shows up in the game's own log, for finding out what went wrong."""
+    print(f"[ttap {what}] {text}", flush=True)
+
+
+def _stomp(boss, goon):
+    """Jumps onto a goon from behind; that stuns it for a while."""
+    end = time.monotonic() + 12
+    while time.monotonic() < end and _free() and goon in boss.goons and goon.state == "Walk":
+        if (yield from _sidestep(boss)):
+            continue
+        behind = render.getRelativePoint(goon, (0, -5, 0))  # noqa: F821
+        seen = goon.getRelativePoint(world.toon(), (0, 0, 0))
+        close = math.hypot(seen[0], seen[1])
+        if close < 7.5 and seen[1] < 1:
+            move.hold("forward", True)
+            move._turn(world.toon(), _heading_to(goon.getPos(render)))  # noqa: F821
+            move.hold("jump", close < 7)
+            yield
+            continue
+        move.hold("jump", False)
+        if close < 14 and seen[1] > 2:      # it looks this way: go around, not through its beam
+            side = math.copysign(10, seen[0] or 1)
+            behind = render.getRelativePoint(goon, (side, -3, 0))  # noqa: F821
+        yield from run_to(behind, 1.5, 0.35)
+    move.release_all()
+    return goon in boss.goons and goon.state in ("Stunned", "Recovery")
+
+
+def _board(boss, crane):
+    """Walks into the crane's controls."""
+    base_pos = crane.root.getPos(render)  # noqa: F821
+    behind = render.getRelativePoint(crane.root, (0, -8.5, 0))  # noqa: F821
+
+    def hold_off():
+        return _gears(boss) is not None or world.phase() == "crane"
+    yield from move.walk(lambda: (behind[0], behind[1], None), 1.5, False, until=hold_off, limit=15,
+                         around=lambda: _obstacles(boss))
+    if world.phase() != "crane":
+        yield from run_to((base_pos[0], base_pos[1]), 2.5, 3, hold_off)
+    yield from battle._wait(lambda: _my_crane(boss) is not None or not _free(), 1.0)
+    return _my_crane(boss)
+
+
+def _obstacles(boss):
+    """What to walk around: the boss, live goons and what they see in front of them."""
+    out = [(boss.getX(render), boss.getY(render), 14)]  # noqa: F821
+    for goon in boss.goons:
+        if goon.state == "Walk":
+            front = render.getRelativePoint(goon, (0, 4, 0))  # noqa: F821
+            out.append((front[0], front[1], 9))
+    return out
+
+
+def cfo(boss):
+    """Goons (stomped first) at his head to make him dizzy, then safes while he is."""
+    tired = {}
+    while find() is boss and state(boss) == "BattleThree":
+        crane = _my_crane(boss)
+        if crane:
+            yield from _operate(boss, crane)
+            tired[crane] = time.monotonic() + 5.5      # the game locks a crane one just left
+            continue
+        if not _free():
+            yield
+            continue
+        if (yield from _sidestep(boss)):
+            continue
+        now = time.monotonic()
+        # The slender side cranes cannot lift safes and wake goons: leave them alone.
+        cranes = [c for c in boss.cranes.values() if "Side" not in type(c).__name__
+                  and not c.avId and tired.get(c, 0) < now]
+        here = _me()
+        ready = [(math.dist(here, c.root.getPos(render)), n, c) for n, c in enumerate(cranes)  # noqa: F821
+                 if _cargo(boss, c)]
+        if ready:
+            yield from _board(boss, min(ready)[2])
+            continue
+        goons = [g for g in boss.goons if g.state == "Walk"]
+        useful = [g for g in goons if any(_reaches(c, g.getPos(render), 0) for c in boss.cranes.values()  # noqa: F821
+                                          if "Side" not in type(c).__name__)]
+        if useful:
+            goon = min(useful, key=lambda g: math.dist(here, g.getPos(render)))  # noqa: F821
+            done = yield from _stomp(boss, goon)
+            _report("crane", f"stomp: {'stunned' if done else 'missed'}")
+            continue
+        # Nothing yet: wait next to a crane, away from the middle.
+        if cranes:
+            rest = render.getRelativePoint(cranes[0].root, (0, -9, 0))  # noqa: F821
+            if math.hypot(here[0] - rest[0], here[1] - rest[1]) > 4:
+                yield from move.walk(lambda: (rest[0], rest[1], None), 2, False, limit=6,
+                                     until=lambda: _gears(boss) is not None, around=lambda: _obstacles(boss))
+        yield
 
 
 # -- the whole fight -----------------------------------------------------------------------
-ROUNDS = {("SellbotBoss", "BattleThree"): vp, ("SellbotBoss", "NearVictory"): vp}
+ROUNDS = {("SellbotBoss", "BattleThree"): vp, ("SellbotBoss", "NearVictory"): vp,
+          ("CashbotBoss", "BattleThree"): cfo}
 
 
 def _routine(boss):

@@ -98,17 +98,17 @@ def recover(ai):
     here = hood_of(ai.state.get("zone"))
     if ai.state["jellybeans"][0] >= 15 and not ai.memory.resting("shop"):
         if go(ai, SHOPS.get(here, SHOPS[2000])):
-            before = ai.state["laff"][0], ai.state["gags"][0]
+            before = ai.state["laff"][0], ai.attacks()[0]
             ai.do("restock", powerful=ai.state["laff"][1] >= 50)
             ai.look()
-            if (ai.state["laff"][0], ai.state["gags"][0]) != before:
+            if (ai.state["laff"][0], ai.attacks()[0]) != before:
                 return True
         ai.memory.rest("shop", 90)
     if hood_of(ai.state.get("zone")) not in SHOPS or ai.state["zone"] % 1000 >= 100:
         if not go(ai, here if here in SHOPS else 2000):
             return False
     if ai.state["laff"][0] < ai.state["laff"][1] * 0.8:
-        for treasure in ai.entities("treasure")[:3]:
+        for treasure in [t for t in ai.entities("treasure") if "Fly" not in t["name"]][:1]:
             ai.memory.rest(f"entity:{treasure['id']}", 60)
             ai.do("interact", ident=treasure["id"])
             return True
@@ -167,8 +167,8 @@ def patrol(ai, goal, most=8):
 
 def ready_for_big_fight(ai):
     laff, most = ai.state["laff"]
-    have, room = ai.state["gags"]
-    return laff >= most * 0.85 and have >= room * 0.8
+    have, room, _ = ai.attacks()
+    return laff >= most * 0.85 and have >= room * 0.7
 
 
 def building(ai, goal):
@@ -222,7 +222,7 @@ def boss(ai, goal):
 def treasures(ai, goal):
     if not go(ai, goal.args["zone"]):
         return False
-    found = [t for t in ai.entities("treasure") if "Archi" in t["name"]]
+    found = [t for t in ai.entities("treasure") if t["name"] == "ArchiTreasure"]
     if not found:
         ai.memory.rest(goal.key, 1200)
         return True

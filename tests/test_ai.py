@@ -192,7 +192,7 @@ class Game:
         self.status = {"phase": "walk", "zone": 2000, "place": "Toontown Central", "position": [0, 0, 0],
                        "laff": [30, 30], "gags": [20, 20], "jellybeans": [40, 40],
                        "tasks_carried": [0, 1], **status}
-        self.around, self.on, self.heard = [], {}, []
+        self.around, self.on, self.heard, self.gags = [], {}, [], None
 
     def call(self, method, timeout=0, **params):
         self.calls.append((method, params))
@@ -203,7 +203,7 @@ class Game:
             return self.on[method](**params)
         return {"status": lambda: dict(self.status), "facts": lambda: self.facts,
                 "entities": lambda: [e for e in self.around if e["kind"] in params["kinds"]],
-                "gags": lambda: [{"track": "throw", "have": 5, "power": 12}],
+                "gags": lambda: self.gags or [{"track": "throw", "have": 5, "max": 10, "power": 12}],
                 "travel": lambda: {"arrived": True}}.get(method, dict)()
 
     def named(self, method):
@@ -276,3 +276,13 @@ def test_goes_to_a_teammate_in_battle():
     game.on["teammate_status"] = lambda name: {"here": True, "distance": 90, "in_battle": True, "same_battle": False}
     brain(game, team="Buddy").step()
     assert game.named("teammate_join") == [{"name": "Buddy"}]
+
+
+def test_traps_without_a_lure_are_no_weapon():
+    game = Game()
+    game.gags = [{"track": "trap", "have": 6, "max": 10, "power": 18}, {"track": "lure", "have": 0, "max": 10, "power": 40}]
+    assert brain(game).attacks() == (0, 10, 18)
+    brain(game).step()
+    assert game.named("restock")
+    game.gags = game.gags[:1]
+    assert brain(game).power() == 0 and planner.safe_level(100, 0) == 0
