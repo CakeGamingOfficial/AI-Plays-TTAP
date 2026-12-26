@@ -437,7 +437,8 @@ def _polar(crane, point):
 
 def _reaches(crane, point, slack=3.0):
     angle, slide = _polar(crane, point)
-    return (crane.armMinH - 4 <= angle <= crane.armMaxH + 4
+    beside = math.degrees(slack / max(slide, 10.0))
+    return (crane.armMinH - beside <= angle <= crane.armMaxH + beside
             and crane.craneMinY - slack <= slide <= crane.craneMaxY + slack)
 
 
@@ -486,13 +487,14 @@ def _loose(thing):
     return thing.state in ("Free", "Initial", "SlidingFloor", "Stunned", "Dropped", "Recovery")
 
 
-def _cargo(boss, crane):
+def _cargo(boss, crane, awake=("Stunned", "Recovery")):
     """The best thing this crane can pick up now: a safe while he is dizzy, else a stunned goon."""
     if getattr(boss, "attackCode", None) in (12, 0):
         things = [s for n, s in boss.safes.items() if n and _loose(s)]
     else:
-        things = [g for g in _goons(boss) if g.state in ("Stunned", "Recovery")]
-    things = [t for t in things if _reaches(crane, t.getPos(render))]  # noqa: F821
+        things = [g for g in _goons(boss) if g.state in awake]
+    # The magnet pulls things in from a few feet away.
+    things = [t for t in things if _reaches(crane, t.getPos(render), 7.0)]  # noqa: F821
     return min(things, key=lambda t: abs(_polar(crane, t.getPos(render))[0] - crane.arm.getH()),  # noqa: F821
                default=None)
 
@@ -546,10 +548,11 @@ def _swing(boss, crane):
         _crane_keys(way, 0 if abs(turn) < 1.5 else -math.copysign(1, turn))
         impact, miss = _landing(boss, crane, thing)
         best = max(best, impact if miss < 3.5 else 0)
-        wanted = 0.8 if now - start < 9 else 0.65 if now - start < 16 else 0.3
+        # A goon must hit hard enough to stun him; safes count by their force, so take what comes soon.
+        goon = "Goon" in type(thing).__name__
+        wanted = (0.8 if now - start < 9 else 0.65 if now - start < 16 else 0.3) if goon else 0.6
         if miss < 3.5 and impact >= wanted and now - start > 0.5:
             _magnet(False)
-            taskMgr.add(_trace, "trace", extraArgs=[boss, thing, [], time.monotonic()])  # TRACE
             _report("crane", f"let go: impact {impact:.2f}, miss {miss:.1f}, after {now - start:.1f} s")
             break
         if now - start > 25:
@@ -559,16 +562,6 @@ def _swing(boss, crane):
         yield
     _crane_keys()
     yield from move.sleep(0.4)
-
-
-def _trace(boss, thing, log, since):  # TRACE
-    head = render.getRelativePoint(boss.neck, (2, 0, 0))
-    if thing.isEmpty() or time.monotonic() - since > 1.6:
-        _report("flight", " ".join(log)); return 0
-    p = thing.getPos(render)
-    log.append("%.2f:%.0f,%.0f,%.0f/%.1f/%s" % (time.monotonic() - since, p[0], p[1], p[2] + 4, math.dist((p[0], p[1], p[2] + 4), head), thing.state[:6]))
-    if len(log) == 1: log.append("head %.0f,%.0f,%.0f" % tuple(head))
-    return 1
 
 
 def _report(what, text):
@@ -661,7 +654,7 @@ def cfo(boss):
                   and not c.avId and tired.get(c, 0) < now]
         here = _me()
         ready = [(math.dist(here, c.root.getPos(render)), n, c) for n, c in enumerate(cranes)  # noqa: F821
-                 if _cargo(boss, c)]
+                 if _cargo(boss, c, ("Stunned",))]     # one waking up would be gone too soon
         if ready:
             started = time.monotonic()
             got = yield from _board(boss, min(ready)[2])
@@ -691,9 +684,288 @@ def cfo(boss):
         yield
 
 
+# -- C.J. --------------------------------------------------------------------------------
+def _press(key, on):
+    name = getattr(base.controls, key)  # noqa: F821
+    messenger.send(name if on else name + "-up")  # noqa: F821
+
+
+def cannon_shot(start, target, speed=80.0, gravity=32.0, barrel=6.0):
+    """(heading, angle, seconds) of the flattest shot from the barrel's hinge to a point."""
+    dx, dy, dz = (target[k] - start[k] for k in range(3))
+    distance, best = math.hypot(dx, dy), None
+    for step in range(10 * 5, 85 * 5):
+        angle = math.radians(step / 5)
+        t = (distance - barrel * math.cos(angle)) / (speed * math.cos(angle))
+        height = barrel * math.sin(angle) + speed * math.sin(angle) * t - gravity / 2 * t * t
+        if best is None or abs(height - dz) < best[0] - 0.4:
+            best = abs(height - dz), step / 5, t
+    if best is None or best[0] > 1.5:
+        return None
+    return math.degrees(math.atan2(-dx, dy)), best[1], best[2]
+
+
+def _chair_spot(chair):
+    """The middle of what a flying toon has to touch, in the room."""
+    for node in chair.nodePath.findAllMatches("**/+CollisionNode"):
+        if "headSphere" in node.getName() or node.getName().startswith("Chair-") or node.getName() == "trigger-chair":
+            if not node.isStashed() and node.node().getNumSolids():
+                return render.getRelativePoint(node, node.node().getSolid(0).getCollisionOrigin())  # noqa: F821
+    spot = chair.nodePath.getPos(render)  # noqa: F821
+    return spot[0], spot[1], spot[2] + 4
+
+
+def cannons(boss):
+    """Fills the jury with toons, shot from a cannon."""
+    seen = {}
+    while find() is boss and state(boss) == "BattleTwo":
+        cannon = next((c for c in boss.cannons.values() if c.avId == world.toon().doId), None)
+        if cannon is None:
+            free = [c for c in boss.cannons.values() if not c.avId and c.nodePath]
+            if not _free() or not free:
+                yield
+                continue
+            here = _me()
+            nearest = min(free, key=lambda c: math.dist(here, c.nodePath.getPos(render)))  # noqa: F821
+            spot = nearest.nodePath.getPos(render)  # noqa: F821
+            yield from run_to((spot[0], spot[1]), 0.5, 6, lambda: not _free())
+            yield from battle._wait(lambda: nearest.avId, 1.0)  # noqa: B023
+            continue
+        if not cannon.madeGui:
+            yield
+            continue
+        chairs = [c for c in boss.chairs.values() if c.state != "ToonJuror"]
+        if not chairs or cannon.cannonBallsLeft <= 0:
+            yield
+            continue
+        start, best, now = cannon.barrel.getPos(render), None, time.monotonic()  # noqa: F821
+        aimed = cannon.cannon.getH(render), cannon.barrel.getP()  # noqa: F821
+        for chair in chairs:
+            spot = _chair_spot(chair)
+            before = seen.setdefault(chair, (spot, now))
+            age = now - before[1]
+            drift = [(spot[k] - before[0][k]) / age if age > 0.5 else 0.0 for k in range(3)]
+            if age > 3:
+                seen[chair] = spot, now
+            shot = cannon_shot(start, spot)
+            shot = shot and cannon_shot(start, [spot[k] + drift[k] * (shot[2] + 0.1) for k in range(3)])
+            if shot is None:
+                continue
+            turn = (shot[0] - aimed[0] + 180) % 360 - 180
+            rise = shot[1] - aimed[1]
+            rotation = cannon.cannonPosition[0] + turn
+            if not -55 < rotation < 50:
+                continue
+            if best is None or max(abs(turn), abs(rise)) < best[0]:
+                best = max(abs(turn), abs(rise)), turn, rise, chair
+        if best is None:
+            yield
+            continue
+        _, turn, rise, chair = best
+        for key, on in (("MOVE_LEFT", turn > 0.5), ("MOVE_RIGHT", turn < -0.5),
+                        ("MOVE_UP", rise > 0.5), ("MOVE_DOWN", rise < -0.5)):
+            _press(key, on)
+        if abs(turn) <= 0.6 and abs(rise) <= 0.6:
+            _press("JUMP", True)
+            yield
+            _press("JUMP", False)
+            _report("cannon", f"shot at chair {chair.index}, {cannon.cannonBallsLeft} left, "
+                              f"{sum(c.state == 'ToonJuror' for c in boss.chairs.values())} seated")
+            yield from battle._wait(lambda: not cannon.madeGui, 1.0)  # noqa: B023
+        yield
+
+
+def evidence(boss):
+    """Throws evidence at the defence's pan of the scale, over and over."""
+    pan, spot, misses = 5, None, 0
+    _listen_for_splats()
+    while find() is boss and state(boss) in ("BattleThree", "NearVictory"):
+        if not _free():
+            yield
+            continue
+        if (yield from _sidestep(boss)):
+            continue
+        if world.toon().numPies < 1:
+            stand = boss.realWitnessStand.getBounds().getCenter()
+            stand = render.getRelativePoint(boss.realWitnessStand.getParent(), stand)  # noqa: F821
+            yield from move.walk(lambda: (stand[0], stand[1], None), 1.0, False,  # noqa: B023
+                                 until=lambda: world.toon().numPies > 0 or _gears(boss) is not None, limit=20)
+            if world.toon().numPies < 1:
+                yield from run_to((stand[0], stand[1]), 1.0, 2, lambda: world.toon().numPies > 0)
+            continue
+        node = boss.defensePanNodePath
+        centre = node.getPos(render)  # noqa: F821
+        here = _me()
+        far = math.hypot(centre[0] - here[0], centre[1] - here[1])
+
+        def shot():
+            return aim(boss.scaleNodePath, centre, pan, powers=range(0, 101, 5))  # noqa: B023
+        ready = far < 45 and misses < 4 and shot()
+        if ready:
+            heard = len(_splats)
+            if (yield from throw(shot, lambda: _gears(boss))):
+                yield from battle._wait(lambda: len(_splats) > heard, 0.2)  # noqa: B023
+                misses = 0 if pan in _splats[-3:] else misses + 1
+            continue
+        misses = 0
+        chart = yield from move.grid()
+        ways = []
+        for ring in (16, 22, 28):
+            for turn in range(0, 360, 30):
+                x = centre[0] + ring * math.cos(math.radians(turn))
+                y = centre[1] + ring * math.sin(math.radians(turn))
+                cell = chart.nearest(x, y, None, 2.0)
+                if cell is None or (spot and math.hypot(x - spot[0], y - spot[1]) < 6):
+                    continue
+                if any(math.hypot(x - g.getX(render), y - g.getY(render)) < 22  # noqa: F821
+                       for g in _gavels(boss)):
+                    continue
+                found = aim(boss.scaleNodePath, centre, pan, (x, y, cell[2]), range(0, 101, 10))
+                if found:
+                    ways.append((math.hypot(x - here[0], y - here[1]) - 4 * found[2], x, y))
+                yield
+        if not ways:
+            _report("evidence", "found no place to throw from")
+            spot = None
+            yield from move.sleep(0.5)
+            continue
+        spot = min(ways)[1:]
+        yield from move.walk(lambda: (*spot, None), 1.5, False, limit=15,  # noqa: B023
+                             until=lambda: _gears(boss) is not None)
+
+
+def _gavels(boss):
+    return [g.nodePath if hasattr(g, "nodePath") else g for g in getattr(boss, "gavels", {}).values()]
+
+
+# -- C.E.O. ------------------------------------------------------------------------------
+def _dishes(boss):
+    """Dishes on the belts: (belt, number, node)."""
+    return [(belt, index, belt.foodNodes[index]) for belt in boss.belts if belt
+            for index, dish in belt.foodModelDict.items() if not dish.isStashed() and not dish.isEmpty()]
+
+
+def _hungry(boss):
+    """Seated cogs who want food: (angry first, table, chair)."""
+    return [(status != table.ANGRY, table, chair) for table in boss.tables.values() if table
+            for chair, status in table.dinerStatus.items() if status in (table.HUNGRY, table.ANGRY)]
+
+
+def _seat(table, chair):
+    node = table.tableGroup.find(f"**/ChairCol-{table.index}-{chair}")
+    if node.isEmpty():
+        return table.chairLocators[chair].getPos(render)  # noqa: F821
+    low, high = node.getTightBounds(render)  # noqa: F821
+    return (low + high) / 2
+
+
+def serving(boss):
+    """Carries food from the belts to the hungry cogs until they burst."""
+    me, tried = world.toon().doId, {}
+    while find() is boss and state(boss) == "BattleTwo":
+        if not _free():
+            yield
+            continue
+        here, now = _me(), time.monotonic()
+        if not boss.toonFoodStatus.get(me):
+            dishes = [d for d in _dishes(boss) if tried.get(d[:2], 0) < now]
+            if not dishes:
+                yield
+                continue
+            belt, index, node = min(dishes, key=lambda d: math.dist(here[:2], d[2].getPos(render)[:2]))  # noqa: F821
+            yield from move.walk(lambda: (*node.getPos(render)[:2], None), 2.5, False, limit=12,  # noqa: B023,F821
+                                 until=lambda: boss.toonFoodStatus.get(me))
+            yield from battle._wait(lambda: boss.toonFoodStatus.get(me), 0.4)
+            if not boss.toonFoodStatus.get(me):
+                tried[(belt, index)] = time.monotonic() + 3
+            continue
+        guests = [g for g in _hungry(boss) if tried.get((g[1].index, g[2]), 0) < now]
+        if not guests:
+            yield
+            continue
+        _, table, chair = min(guests, key=lambda g: math.dist(here[:2], _seat(g[1], g[2])[:2]) - 30 * (not g[0]))
+        seat = _seat(table, chair)
+        yield from move.walk(lambda: (seat[0], seat[1], None), 2.0, False, limit=15,  # noqa: B023
+                             until=lambda: not boss.toonFoodStatus.get(me))
+        if boss.toonFoodStatus.get(me) and _free():
+            yield from run_to((seat[0], seat[1]), 0.5, 1.5, lambda: not boss.toonFoodStatus.get(me))
+        if boss.toonFoodStatus.get(me):
+            _report("serve", f"could not reach seat {chair} at table {table.index}")
+            tried[(table.index, chair)] = time.monotonic() + 8
+
+
+def _soak(boss, table):
+    """Aims the pitcher at him, builds up pressure and lets go."""
+    from toontown.toonbase import ToontownGlobals
+    jump = base.controls.JUMP  # noqa: F821
+    pressing = False
+    try:
+        while find() is boss and state(boss) == "BattleFour" and table.avId == world.toon().doId:
+            if world.phase() != "crane":
+                yield
+                continue
+            nozzle, him = table.nozzle.getPos(render), boss.getPos(render)  # noqa: F821
+            wanted = math.degrees(math.atan2(him[1] - nozzle[1], him[0] - nozzle[0])) - 90
+            off = (wanted - table.waterPitcherNode.getH() + 180) % 360 - 180
+            _crane_keys(0, (off < -1) - (off > 1))
+            busy = table.fireTrack and table.fireTrack.isPlaying()
+            if not pressing and not busy:
+                messenger.send(jump)  # noqa: F821
+                pressing = table.aimStart is not None
+            elif pressing:
+                far = math.hypot(him[0] - nozzle[0], him[1] - nozzle[1])
+                coming = getattr(boss, "attackCode", None) == ToontownGlobals.BossCogMoveAttack
+                ready = table.power >= 0.975 or (coming and far < 25)
+                if ready and abs(off) < 3:
+                    _report("water", f"power {table.power:.2f} from {far:.0f} ft")
+                    messenger.send(jump + "-up")  # noqa: F821
+                    pressing = False
+                elif coming and far < 14:
+                    messenger.send("escape")  # noqa: F821
+            yield
+    finally:
+        _crane_keys()
+        if pressing:
+            messenger.send(jump + "-up")  # noqa: F821
+
+
+def pitchers(boss):
+    """Sprays the C.E.O. with the water pitchers on the tables."""
+    tried = {}
+    while find() is boss and state(boss) == "BattleFour":
+        mine = next((t for t in boss.tables.values() if t and t.avId == world.toon().doId), None)
+        if mine:
+            yield from _soak(boss, mine)
+            continue
+        if not _free():
+            yield
+            continue
+        here, him, now = _me(), boss.getPos(render), time.monotonic()  # noqa: F821
+        tables = [t for t in boss.tables.values() if t and t.state == "Free" and not t.avId
+                  and t.allowLocalRequestControl and tried.get(t.index, 0) < now]
+        if not tables:
+            if (yield from _sidestep(boss)):
+                continue
+            yield
+            continue
+
+        def cost(table):
+            spot = table.getPos()
+            return math.dist(here[:2], spot[:2]) + 2 * max(0, 45 - math.dist(him[:2], spot[:2]))
+        table = min(tables, key=cost)
+        spot = table.getPos()
+        yield from run_to((spot[0], spot[1]), 1.0, 9, lambda: table.avId or not _free())  # noqa: B023
+        yield from battle._wait(lambda: table.avId, 0.8)  # noqa: B023
+        if not table.avId:
+            tried[table.index] = time.monotonic() + 6
+
+
 # -- the whole fight -----------------------------------------------------------------------
 ROUNDS = {("SellbotBoss", "BattleThree"): vp, ("SellbotBoss", "NearVictory"): vp,
-          ("CashbotBoss", "BattleThree"): cfo}
+          ("CashbotBoss", "BattleThree"): cfo,
+          ("LawbotBoss", "BattleTwo"): cannons, ("LawbotBoss", "BattleThree"): evidence,
+          ("LawbotBoss", "NearVictory"): evidence,
+          ("BossbotBoss", "BattleTwo"): serving, ("BossbotBoss", "BattleFour"): pitchers}
 
 
 def _routine(boss):
@@ -720,9 +992,10 @@ def _hurry(boss):
     if boss is None:
         return
     messenger.send("cutsceneSkip")  # noqa: F821
-    caged = getattr(boss, "cagedToon", None)
-    if caged is not None and state(boss) in ("PrepareBattleThree", "Epilogue"):
-        caged.clickedNametag()
+    for name in ("cagedToon", "resistanceToon", "witnessToon"):     # whoever gives the speech
+        speaker = getattr(boss, name, None)
+        if speaker is not None and (state(boss) or "").startswith(("Prepare", "Epilogue")):
+            speaker.clickedNametag()
     _advance_dialogue()
 
 
