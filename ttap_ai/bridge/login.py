@@ -88,14 +88,25 @@ def _name_toon(maker, name):
 def connect_archipelago(slot, address, password=None):
     """Logs into the multiworld, exactly like typing the chat commands."""
     avatar = world.toon()
+    before = world.recent_events()["last"]
+    if not avatar.slotData:     # a refused attempt leaves a half-open connection behind
+        base.talkAssistant.sendOpenTalk("~ap disconnect")  # noqa: F821
+        yield from move.sleep(0.6)
     if password:
         base.talkAssistant.sendOpenTalk(f"~ap password {password}")  # noqa: F821
         yield from move.sleep(0.6)
     base.talkAssistant.sendOpenTalk(f"~ap slot {slot}")  # noqa: F821
     yield from move.sleep(0.6)
     base.talkAssistant.sendOpenTalk(f"~ap connect {address}")  # noqa: F821
-    ok = yield from battle._wait(lambda: bool(avatar.slotData), 30)
-    if not ok:
+
+    def refused():
+        return any("Invalid slot" in line or "nvalid password" in line
+                   for line in world.recent_events(before)["events"])
+    yield from battle._wait(lambda: bool(avatar.slotData) or refused(), 30)
+    if not avatar.slotData:
+        if refused():
+            raise GameError(f"the multiworld does not know the slot '{slot}' or refused the password; "
+                            "write the slot name exactly as in the Archipelago room")
         said = world.recent_events()["events"][-5:]
         if any("new seed" in line for line in said):
             raise GameError("this toon belongs to another seed; use a different --toon slot "

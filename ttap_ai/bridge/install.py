@@ -101,7 +101,7 @@ def install(port):
 
 
 def _build(port):
-    from . import activities, battle, login, move, teammate, ui, world
+    from . import activities, battle, boss, login, move, planning, teammate, ui, world
     from .core import Bridge
     bridge = Bridge(port, {
         "ping": lambda: "pong",
@@ -138,5 +138,9 @@ def _build(port):
         "fight": battle.start,
         "enter_game": login.enter_game,
         "connect_archipelago": login.connect_archipelago,
-    }, on_frame=[lambda: battle.reflex_frame(bridge.current is not None)])
+        "boss_status": boss.status,
+        "boss_round": boss.play_round,
+        "boss_play": boss.play,
+        "facts": planning.facts,
+    }, on_frame=[lambda: battle.reflex_frame(bridge.current is not None), boss.dodge_frame])
     return bridge

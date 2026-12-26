@@ -1,25 +1,25 @@
 # AI-Plays-TTAP
 
-Lets Claude play a run of [Toontown Archipelago](https://github.com/toontown-archipelago/toontown-archipelago),
-the Toontown randomizer, in the real game client.
+A program that plays [Toontown Archipelago](https://github.com/toontown-archipelago/toontown-archipelago),
+the Toontown randomizer, by itself in the real game client. It is a hand-built game AI: no language model,
+no account, no fees, and it works offline.
 
 - **The bridge** (`ttap_ai/bridge`) runs inside the game. It reads what is around the toon and turns
   simple commands (`travel`, `interact`, `battle`, ...) into walking and button presses. The game's files
   are not changed, and it uses no magic words or teleport cheats.
-- **The brain** (`ttap_ai/brain`) is a separate program. Claude looks at the game, decides, and calls
-  those commands until the goal is complete.
+- **The AI** (`ttap_ai/ai`) is a separate program that decides what to do:
+  - a **state machine** (`fsm.py`) picks the situation: exploring, battle, building, boss, fishing, riding ...
+  - a **behavior tree** (`bt.py`, built in `brain.py`) picks the action for that situation
+  - a **planner** (`planner.py`) weighs every open check, ToonTask and the win condition by value and time
+  - a **memory** (`memory.py`) per seed sets aside what failed and tries it again later
 
 ## You need
 
 - The Toontown Archipelago **source code**, set up so that you can start the game from its `launch` folder
   (Python 3.11 with the project's own Panda3D). The packaged release will not work.
-- Access to the Claude API. It is billed by use, and a full run is long: thousands of decisions.
 - An Archipelago seed with a Toontown slot for the AI.
 
-Install the brain's one dependency in Python 3.11 (the game's own Python is fine):
-
-    python -m pip install -r requirements.txt
-    ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart
+The AI itself needs nothing but Python 3.11; the game's own Python is fine.
 
 ## Play
 
@@ -28,7 +28,7 @@ Run both from this folder, in two terminals.
     # 1. Start the game. --servers also starts the game servers on this computer.
     python -m ttap_ai game --game-dir path/to/toontown-archipelago --servers
 
-    # 2. Let Claude play.
+    # 2. Let the AI play.
     python -m ttap_ai play --ap-slot "Your Slot" --ap-address archipelago.gg:12345
 
 If the wrong Python is found, add `--python path/to/the/games/python`. To join a server that is already
@@ -40,8 +40,7 @@ running, leave out `--servers` and pass `--server ADDRESS`.
 | Option of `play` | Meaning |
 | --- | --- |
 | `--toon 0` to `5` | Which toon slot to use |
-| `--model`, `--effort` | Another Claude model, or how hard it thinks (`low` is cheaper) |
-| `--max-turns N` | Stop after N replies, to limit cost |
+| `--minutes N` | Stop after N minutes; without it, play until the run is won |
 | `--ap-password` | Password of the multiworld |
 
 ### On Windows
@@ -52,22 +51,23 @@ In this folder:
 
     py -3.11 -m venv venv
     venv\Scripts\python -m pip install C:\path\to\panda3d-1.11.0-cp311-cp311-win_amd64.whl
-    venv\Scripts\python -m pip install -r C:\path\to\toontown-archipelago\requirements.txt -r requirements.txt
+    venv\Scripts\python -m pip install -r C:\path\to\toontown-archipelago\requirements.txt
 
 Then use `venv\Scripts\python` instead of `python` everywhere here, and tell `game` to use it too:
 
     venv\Scripts\python -m ttap_ai game --game-dir C:\path\to\toontown-archipelago --python venv\Scripts\python.exe --servers
 
 **A new seed needs a new toon.** The game ties a toon to one seed, so pick another `--toon` slot (or type
-`~ap reset` in the game, which wipes that toon). The AI keeps separate notes for each seed in `notes/`.
+`~ap reset` in the game, which wipes that toon). The AI keeps a separate memory for each seed in `memory/`.
 
 **Playing together:** people and AIs can share a multiworld and a game server, each with their own toon and
 slot. Start your own game as usual, connected to the same game server, and tell the AI who you are:
 
     python -m ttap_ai play --ap-slot "AI Slot" --ap-address archipelago.gg:12345 --with "Your Toon's Name"
 
-It then stays near you, teleports to you when you leave, joins your battles, heals you, and listens to your
-chat. Without `--with` it plays for itself. Ask before bringing a bot to somebody else's server.
+It then comes to you when you leave the area, joins your battles and helps there, and answers a few requests in
+chat: *follow me*, *wait*, *continue*, *what are you doing*, *progress*, *laff*, *help*. These are fixed
+phrases, not a conversation. Without `--with` it plays for itself. Ask before bringing a bot to somebody else's server.
 
 **Several AI runs at once:** give each its own `--port`, `--player` and slot. Start the servers only once:
 
@@ -76,15 +76,12 @@ chat. Without `--with` it plays for itself. Ask before bringing a bot to somebod
     python -m ttap_ai play --port 7300 --ap-slot "First Slot" --ap-address archipelago.gg:12345
     python -m ttap_ai play --port 7301 --ap-slot "Second Slot" --ap-address archipelago.gg:12345
 
-Use a terminal for each. Every run opens a game window and is billed separately. The runs can be in the same
+Use a terminal for each. Every run opens a game window. The runs can be in the same
 multiworld or in different ones.
 
-## Check your setup without the API
+## Single commands
 
-    python -m ttap_ai autopilot --ap-slot "Your Slot" --ap-address localhost:38281 --minutes 10
-
-This is a simple scripted player that does tasks and fights weak cogs. It cannot finish a run. You can also
-send single commands while the game is running:
+While the game is running you can send it commands yourself:
 
     python -m ttap_ai call status
     python -m ttap_ai call travel '{"place": "Silly Street"}'
@@ -99,9 +96,7 @@ before updating either one.
 
 ## Good to know
 
-- Battle turns are timed. If Claude is still thinking when time runs out, a simple built-in move is played.
-- Cog buildings, facilities, bosses, minigames, golf and racing have no dedicated commands. The AI has to
-  manage there with screenshots, on-screen buttons and movement keys.
+@@STATUS@@
 - The bridge only accepts connections from your own computer.
 
 Run the tests with `python -m pytest tests`.

@@ -74,6 +74,9 @@ def grid():
     if root is None or root.isEmpty():
         root, outdoors = render, False  # noqa: F821
     size = root.findAllMatches("**/+CollisionNode;+s").getNumPaths() if not outdoors else 0
+    boss = world.boss() if not outdoors else None
+    if boss is not None:     # pies, gears and safes come and go all the time there
+        size = getattr(boss, "state", None)
     key = (root.getKey(), routes.branch_of(zone) if outdoors else zone, size)
     if key in _grids:
         return _grids[key]
@@ -84,7 +87,7 @@ def grid():
             kind = world.classify(thing) if hasattr(thing, "getPos") else None
             if thing is world.toon() or (kind and kind[0] in ("npc", "cog", "toon", "battle", "treasure")):
                 movable.append(thing)
-        movable.append(camera)  # noqa: F821
+        movable += [camera, boss]  # noqa: F821
     built = yield from geometry.build(root, outdoors, movable)
     geometry.add_triggers(built, root)
     if len(_grids) > 6:
@@ -111,11 +114,13 @@ def _obstacles(ignore, cogs):
 
 
 # -- walking ---------------------------------------------------------------------
-def walk(target, stop=1.0, avoid_cogs=True, ignore=None, until=None, limit=120):
+def walk(target, stop=1.0, avoid_cogs=True, ignore=None, until=None, limit=120,
+         around=None):
     """Walks to `target`, a function giving the goal's current (x, y, z or None).
 
     Ends when closer than `stop`, when `until()` is true, or when the game takes
-    control away (battle, door, dialog). Returns (arrived, reason).
+    control away (battle, door, dialog). `around()` adds (x, y, radius) spots to
+    stay clear of. Returns (arrived, reason).
     """
     avatar = world.toon()
     here = world.place()
@@ -148,7 +153,8 @@ def walk(target, stop=1.0, avoid_cogs=True, ignore=None, until=None, limit=120):
 
             moved = planned_for and math.hypot(goal[0] - planned_for[0], goal[1] - planned_for[1]) > 6
             if not points and (now - planned > 1.0) or moved or now - planned > (3.0 if avoid_cogs else 8.0):
-                found, exact = chart.find_path(tuple(pos), tuple(goal), _obstacles(ignore, avoid_cogs))
+                found, exact = chart.find_path(tuple(pos), tuple(goal), _obstacles(ignore, avoid_cogs)
+                                               + (around() if around else []))
                 planned, planned_for = now, goal
                 if found is None:
                     points, exact = [], False
@@ -284,6 +290,11 @@ def enter(ident):
         if not arrived:
             return False, reason
         yield from push(inside, 5, left)
+        if not left():      # some doors only react further in
+            trigger = door.getParent().find(f"**/{thing.getTriggerName()};+s")
+            if not trigger.isEmpty():
+                yield from push(render.getRelativePoint(  # noqa: F821
+                    trigger.getParent(), trigger.getBounds().getCenter()), 4, left)
     else:
         arrived, reason = yield from walk(lambda: (pos[0], pos[1], None), 1.0, True, ident, left, 240)
         if not left():

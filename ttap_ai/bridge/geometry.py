@@ -34,9 +34,11 @@ def build(root, include_stashed, skip=()):
             if isinstance(solid, CollisionPolygon):
                 points = [_point(matrix.xformPoint(Point3(solid.getPoint(n))))
                           for n in range(solid.getNumPoints())]
+                # Ramps are often marked as wall and floor at once.
+                ramp = floor and wall and abs(matrix.xformVec(solid.getNormal())[2]) > 0.5 * scale
                 if floor:
-                    grid.add_floor(points)
-                if wall:
+                    grid.add_floor(points, ramp)
+                if wall and not ramp:
                     grid.add_wall(points)
             elif wall and isinstance(solid, CollisionSphere):
                 centre = _point(matrix.xformPoint(Point3(solid.getCenter())))

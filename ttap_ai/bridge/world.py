@@ -7,7 +7,7 @@ from . import routes
 from .core import GameError
 
 TRACKS = ["toonup", "trap", "lure", "sound", "throw", "squirt", "drop"]
-SETTLED = ("walk", "swimming")
+SETTLED = ("walk", "swimming", "finalBattle")
 
 events = deque(maxlen=400)   # (number, text): chat, item messages, dialogue
 _event_count = 0
@@ -24,7 +24,8 @@ def log_event(text):
 
 def clean(text):
     """Strips panda text property codes (\\1name\\1 ... \\2) and page breaks."""
-    text = re.sub("\x01[^\x01]*\x01", "", str(text)).replace("\x02", "").replace("\x07", " / ")
+    text = re.sub("\x01[^\x01]*\x01", "", str(text)).replace("\x02", "").replace("\x03", "")
+    text = text.replace("\x07", " / ")
     return " ".join(text.split())
 
 
@@ -107,6 +108,15 @@ def my_battle():
     from toontown.battle.DistributedBattleBase import DistributedBattleBase
     for thing in list(client().doId2do.values()):
         if isinstance(thing, DistributedBattleBase) and thing.hasLocalToon():
+            return thing
+    return None
+
+
+def boss():
+    """The boss of the fight the toon is in, or None."""
+    from toontown.suit.DistributedBossCog import DistributedBossCog
+    for thing in list(client().doId2do.values()):
+        if isinstance(thing, DistributedBossCog):
             return thing
     return None
 
@@ -449,7 +459,25 @@ def status():
     battle = battle_view()
     if battle:
         out["battle"] = battle
+    inside = venue()
+    if inside:
+        out["venue"] = inside
     return out
+
+
+def venue():
+    """What special place this is: a boss fight, a cog building or a facility."""
+    from toontown.suit.DistributedBossCog import DistributedBossCog
+    for thing in list(client().doId2do.values()):
+        name = type(thing).__name__.replace("Distributed", "", 1)
+        if isinstance(thing, DistributedBossCog):
+            return {"kind": "boss", "name": name, "round": getattr(thing, "state", None)}
+        if name in ("SuitInterior", "CogdoInterior"):
+            return {"kind": "building", "floor": thing.currentFloor + 1, "floors": thing.numFloors,
+                    "state": fsm_state(thing)}
+        if name in ("Factory", "Mint", "Stage", "CountryClub"):
+            return {"kind": "facility", "name": name}
+    return None
 
 
 def clock():

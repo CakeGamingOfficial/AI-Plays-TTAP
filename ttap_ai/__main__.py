@@ -1,4 +1,4 @@
-"""Command line: python -m ttap_ai {game,play,call,autopilot}"""
+"""Command line: python -m ttap_ai {game,play,call}"""
 import argparse
 import json
 import re
@@ -65,44 +65,33 @@ def _prepare(game, args):
     return state
 
 
-def _notes_path(game, args):
-    """Notes belong to one seed and player: what is true in one run misleads in the next."""
-    if args.notes:
-        return Path(args.notes)
-    seed = game.call("progress").get("options", {}).get("seed", "offline")
+def _memory_path(game, args):
+    """One memory per seed and player: what is true in one run misleads in the next."""
+    seed = game.call("facts")["seed"]
     name = f"{seed}-{args.ap_slot or f'toon{args.toon}'}"
-    return Path("notes") / (re.sub(r"[^A-Za-z0-9_-]+", "_", name) + ".md")
+    return Path("memory") / (re.sub(r"[^A-Za-z0-9_-]+", "_", name) + ".json")
 
 
 def _play(args):
-    from .brain.agent import Agent, AgentError
+    from .ai.brain import Brain
+    from .ai.memory import Memory
     game = _connect(args)
+    player = None
     try:
         _prepare(game, args)
-        Agent(game, model=args.model, effort=args.effort, max_turns=args.max_turns,
-              notes_path=_notes_path(game, args), log_path=Path(args.log or f"logs/play-{args.port}.jsonl"),
-              team=args.team).run()
-    except AgentError as error:
-        print(error, file=sys.stderr)
-        return 1
+        player = Brain(game, Memory(_memory_path(game, args)), team=args.team,
+                       log_path=args.log or f"logs/play-{args.port}.jsonl")
+        player.run(minutes=args.minutes)
     except KeyboardInterrupt:
         print("\nStopped. The game keeps running; start `play` again to continue.")
+        if player:
+            player.memory.save()
+            player.report()
     finally:
         try:
             game.close()
         except OSError:
             pass
-    return 0
-
-
-def _autopilot(args):
-    from .autopilot import run
-    game = _connect(args)
-    _prepare(game, args)
-    try:
-        run(game, minutes=args.minutes)
-    except KeyboardInterrupt:
-        pass
     return 0
 
 
@@ -132,27 +121,16 @@ def main(argv=None):
         sub.add_argument("--port", type=int, default=DEFAULT_PORT)
         sub.add_argument("--wait", type=float, default=120, help="seconds to wait for the game")
 
-    def run_options(sub):
-        common(sub)
-        sub.add_argument("--toon", type=int, default=0, help="toon slot, made if empty (0-5)")
-        sub.add_argument("--ap-slot", help="your slot (player) name in the multiworld")
-        sub.add_argument("--ap-address", default="archipelago.gg:38281", help="host:port")
-        sub.add_argument("--ap-password")
-
-    play = commands.add_parser("play", help="let Claude play")
-    run_options(play)
-    play.add_argument("--model", default="claude-opus-5-6")
-    play.add_argument("--effort", default="medium", choices=("low", "medium", "high", "xhigh", "max"))
+    play = commands.add_parser("play", help="let the AI play")
+    common(play)
+    play.add_argument("--toon", type=int, default=0, help="toon slot, made if empty (0-5)")
+    play.add_argument("--ap-slot", help="your slot (player) name in the multiworld")
+    play.add_argument("--ap-address", default="archipelago.gg:38281", help="host:port")
+    play.add_argument("--ap-password")
     play.add_argument("--with", dest="team", metavar="TOON", help="name of a toon to play together with")
-    play.add_argument("--max-turns", type=int, default=0, help="stop after this many replies (0: no limit)")
-    play.add_argument("--notes", help="file for the AI's long-term notes (default: one per seed in notes/)")
+    play.add_argument("--minutes", type=float, default=0, help="stop after this long (0: until the run is won)")
     play.add_argument("--log", help="record of every action (default: logs/play-PORT.jsonl)")
     play.set_defaults(run=_play)
-
-    auto = commands.add_parser("autopilot", help="simple scripted player, needs no API access")
-    run_options(auto)
-    auto.add_argument("--minutes", type=float, default=30)
-    auto.set_defaults(run=_autopilot)
 
     call = commands.add_parser("call", help="run one bridge command by hand")
     common(call)

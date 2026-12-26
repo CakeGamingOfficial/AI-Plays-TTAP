@@ -14,7 +14,7 @@ import math
 CELL = 1.5
 TOON_RADIUS = 1.4
 BODY_LOW, BODY_HIGH = 0.4, 2.6   # part of the toon that bumps into walls
-MAX_UP, MAX_DOWN = 1.3, 6.0
+MAX_UP, MAX_DOWN = 2.1, 6.0       # some escalators rise at 48 degrees
 SQRT2 = math.sqrt(2)
 
 
@@ -71,8 +71,8 @@ class NavGrid:
             for j in range(j0, j1 + 1):
                 yield i, j
 
-    def add_floor(self, pts):
-        """A walkable convex polygon, as [(x, y, z), ...]."""
+    def add_floor(self, pts, solid=False):
+        """A walkable convex polygon, as [(x, y, z), ...]; a solid one also bumps heads."""
         # Newell normal: robust to collinear leading vertices.
         nx = ny = nz = 0.0
         for a, b in zip(pts, pts[1:] + pts[:1]):
@@ -92,6 +92,8 @@ class NavGrid:
             if all(abs(z - other) > 0.25 for other in levels):
                 levels.append(z)
                 levels.sort()
+            if solid:
+                self.walls.setdefault((i, j), []).append((z, z))
 
     def add_wall(self, pts, radius=0.0):
         """A solid polygon, segment or point, optionally thickened by radius."""
