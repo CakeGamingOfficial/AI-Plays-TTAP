@@ -166,6 +166,11 @@ def walk(target, stop=1.0, avoid_cogs=True, ignore=None, until=None, limit=120,
             if not points and not exact and gap > 25 and now - planned > 0.2:
                 return False, f"no walkable route; stopped {gap:.0f} feet away"
 
+            if _train_coming(pos, aim):
+                hold("forward", False)
+                last_progress = closest_time = now
+                yield
+                continue
             heading = math.degrees(math.atan2(-(aim[0] - pos[0]), aim[1] - pos[1]))
             error = _turn(avatar, heading)
             hold("forward", abs(error) < 50)
@@ -184,6 +189,36 @@ def walk(target, stop=1.0, avoid_cogs=True, ignore=None, until=None, limit=120,
             yield
     finally:
         release_all()
+
+
+_trains = {}
+
+
+def _train_coming(pos, aim, reach=15.0, half=13.0, cross=2.3):
+    """Would a step towards `aim` lead in front of a train? The trains of Cashbot HQ run
+    along x, each on its own track, and hurt."""
+    now, step = time.monotonic(), aim[1] - pos[1]
+    for train in getattr(world.place(), "trains", None) or ():
+        engine = train.locomotive
+        if engine is None or engine.isEmpty():
+            continue
+        x, y, _ = engine.getPos(render)  # noqa: F821
+        seen_x, seen_at, speed = _trains.get(id(train), (x, now, 0.0))
+        if now - seen_at > 0.1:
+            speed = (x - seen_x) / (now - seen_at)
+            _trains[id(train)] = x, now, speed
+        elif id(train) not in _trains:
+            _trains[id(train)] = x, now, 0.0
+        gap = y - pos[1]
+        if abs(gap) < half or gap * step <= 0 or abs(gap) - half > reach or abs(step) < abs(gap) - half:
+            continue        # already on this track (then get off it), or not about to cross it
+        way = -1 if train.bFlipped else 1       # the cars trail behind
+        front, tail = x - way * 25, x + way * train.CarLength * (len(train.cars) + 1)
+        sweep = speed * cross
+        low, high = min(front, tail, front + sweep, tail + sweep), max(front, tail, front + sweep, tail + sweep)
+        if low - 15 < pos[0] < high + 15:
+            return True
+    return False
 
 
 def _unstick(avatar, chart, pos, heading, attempt):
@@ -302,7 +337,17 @@ def enter(ident):
     if not left():
         return False, "reached it, but it did not open"
     yield from sleep(0.5)
-    yield from settle()
+    if world.phase() == "squished":     # by a train or a stomper on the way
+        end = time.monotonic() + 15
+        while world.phase() not in world.SETTLED and time.monotonic() < end:
+            yield
+        return False, "was squished on the way"
+    end = time.monotonic() + 30
+    while time.monotonic() < end:
+        yield from settle()
+        if world.phase() in world.SETTLED:
+            break
+        yield from sleep(0.2)
     if world.phase() in world.SETTLED and world.place() is here and world.place().getZoneId() == zone:
         return False, "it did not let us through"
     return True, "went through"

@@ -76,7 +76,11 @@ def turn_in(ai, goal):
     before = ai.facts["tasks"]
     reply = talk(ai, goal.args["person"])
     ai.look(facts=True)
-    return reply is not None and ai.facts["tasks"] != before
+    if reply is None or ai.facts["tasks"] == before:
+        return False
+    for hood in SHOPS:      # finished tasks can open new ones
+        ai.memory.wake(f"new_task:{hood}")
+    return True
 
 
 def nearest_office(ai):
@@ -207,9 +211,12 @@ def boss(ai, goal):
         return False
     if ai.state["zone"] % 1000 < 100:
         for door in ai.entities("door"):
-            ai.memory.rest(f"entity:{door['id']}", 200)
             if ai.do("interact", ident=door["id"], seconds=200).get("zone", hq) % 1000 >= 100:
                 return RUNNING
+            tries = goal.args["tries"] = goal.args.get("tries", 0) + 1
+            if tries % 3 == 0:
+                ai.memory.rest(f"entity:{door['id']}", 300)
+            return RUNNING
         return False
     lift = next(iter(ai.entities("elevator")), None)
     if lift is None:

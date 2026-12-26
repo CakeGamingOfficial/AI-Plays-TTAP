@@ -2,7 +2,7 @@
 
 A program that plays [Toontown Archipelago](https://github.com/toontown-archipelago/toontown-archipelago),
 the Toontown randomizer, by itself in the real game client. It is a hand-built game AI: no language model,
-no account, no fees, and it works offline.
+no account and no fees.
 
 - **The bridge** (`ttap_ai/bridge`) runs inside the game. It reads what is around the toon and turns
   simple commands (`travel`, `interact`, `battle`, ...) into walking and button presses. The game's files
@@ -94,9 +94,16 @@ so there is nothing to patch again. The bridge does depend on how the game works
 can break some actions until this program is updated too. It was tested with v0.21.1 Alpha. Finish a long run
 before updating either one.
 
+## What it can and cannot do yet
+
+- **Works, tried in the real game:** treasures, ToonTasks, cog battles, gag shops, fishing, trolley, knock knock
+  doors, going from place to place, and the V.P. fight from the pies to the end.
+- **Being built:** the C.F.O., C.J. and C.E.O. fights and cog buildings. So **no full run has been finished yet**.
+- **Not supported:** facilities (factory, mints ...), golf, racing, gardening, pet shop and Cattlelog purchases.
+  The AI leaves those checks out and says so when it stops.
+
 ## Good to know
 
-@@STATUS@@
 - The bridge only accepts connections from your own computer.
 
 Run the tests with `python -m pytest tests`.

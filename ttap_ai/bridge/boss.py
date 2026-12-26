@@ -144,6 +144,9 @@ def _sidestep(boss):
         away = abs(boss.getRelativePoint(render, spot)[0])  # noqa: F821
         turn = abs((_heading_to(spot) - world.toon().getH(render) + 180) % 360 - 180) / 25  # noqa: F821 - in feet
         ways.append((cell is None, abs(side * GEARS_WIDE - seen[0]) + turn - 0.2 * away, tuple(spot)))
+    if type(boss).__name__ == "DistributedCashbotBoss":      # not towards him
+        middle = boss.getPos(render)  # noqa: F821
+        ways = [w for w in ways if math.hypot(w[2][0] - middle[0], w[2][1] - middle[1]) > NEAR_CFO - 2] or ways
     yield from run_to(min(ways)[2], 1.0, 1.0, lambda: _gears(boss) is None)
     while _gears(boss) is None and not root.isEmpty() and root.hasParent() and _free():
         yield       # do not walk back into them
@@ -373,7 +376,7 @@ def vp(boss):
 
 
 def _dizzy(boss):
-    return boss.attackCode in (12, 0) or state(boss) == "NearVictory"
+    return getattr(boss, "attackCode", None) in (12, 0) or state(boss) == "NearVictory"
 
 
 def _circle(boss, node, spot, until):
@@ -464,11 +467,19 @@ def _landing(boss, crane, thing):
 def _aim_crane(crane, point, near=1.0):
     """Moves the magnet over a point. True once it is there."""
     angle, slide = _polar(crane, point)
+    angle = max(crane.armMinH, min(crane.armMaxH, angle))
+    slide = max(crane.craneMinY, min(crane.craneMaxY, slide))
     turn, push = angle - crane.arm.getH(), slide - crane.crane.getY()
     sideways = 0 if abs(turn) < near * 2 else -math.copysign(1, turn)
     vertical = 0 if abs(push) < near else math.copysign(1, push)
     _crane_keys(vertical, sideways)
     return not sideways and not vertical
+
+
+def _goons(boss):
+    """The boss's own list forgets goons that come back, so ask the game for all of them."""
+    return [o for o in list(world.client().doId2do.values())
+            if type(o).__name__ == "DistributedCashbotBossGoon" and not o.isEmpty() and o.state != "Off"]
 
 
 def _loose(thing):
@@ -477,10 +488,10 @@ def _loose(thing):
 
 def _cargo(boss, crane):
     """The best thing this crane can pick up now: a safe while he is dizzy, else a stunned goon."""
-    if boss.attackCode in (12, 0):
+    if getattr(boss, "attackCode", None) in (12, 0):
         things = [s for n, s in boss.safes.items() if n and _loose(s)]
     else:
-        things = [g for g in boss.goons if g.state in ("Stunned", "Recovery")]
+        things = [g for g in _goons(boss) if g.state in ("Stunned", "Recovery")]
     things = [t for t in things if _reaches(crane, t.getPos(render))]  # noqa: F821
     return min(things, key=lambda t: abs(_polar(crane, t.getPos(render))[0] - crane.arm.getH()),  # noqa: F821
                default=None)
@@ -499,7 +510,8 @@ def _operate(boss, crane):
             if thing is None:
                 _crane_keys()
                 _magnet(False)
-                if time.monotonic() - idle > (6 if boss.attackCode in (12, 0) else 0.5):
+                if time.monotonic() - idle > (6 if getattr(boss, "attackCode", None) in (12, 0) else 0.5):
+                    _report("crane", f"nothing to lift; goons {[g.state for g in _goons(boss) if g.state != 'Off']}")
                     break
                 yield
                 continue
@@ -534,9 +546,10 @@ def _swing(boss, crane):
         _crane_keys(way, 0 if abs(turn) < 1.5 else -math.copysign(1, turn))
         impact, miss = _landing(boss, crane, thing)
         best = max(best, impact if miss < 3.5 else 0)
-        wanted = 0.75 if now - start < 7 else 0.55 if now - start < 14 else 0.2
+        wanted = 0.8 if now - start < 9 else 0.65 if now - start < 16 else 0.3
         if miss < 3.5 and impact >= wanted and now - start > 0.5:
             _magnet(False)
+            taskMgr.add(_trace, "trace", extraArgs=[boss, thing, [], time.monotonic()])  # TRACE
             _report("crane", f"let go: impact {impact:.2f}, miss {miss:.1f}, after {now - start:.1f} s")
             break
         if now - start > 25:
@@ -548,20 +561,41 @@ def _swing(boss, crane):
     yield from move.sleep(0.4)
 
 
+def _trace(boss, thing, log, since):  # TRACE
+    head = render.getRelativePoint(boss.neck, (2, 0, 0))
+    if thing.isEmpty() or time.monotonic() - since > 1.6:
+        _report("flight", " ".join(log)); return 0
+    p = thing.getPos(render)
+    log.append("%.2f:%.0f,%.0f,%.0f/%.1f/%s" % (time.monotonic() - since, p[0], p[1], p[2] + 4, math.dist((p[0], p[1], p[2] + 4), head), thing.state[:6]))
+    if len(log) == 1: log.append("head %.0f,%.0f,%.0f" % tuple(head))
+    return 1
+
+
 def _report(what, text):
     """Shows up in the game's own log, for finding out what went wrong."""
     print(f"[ttap {what}] {text}", flush=True)
 
 
+NEAR_CFO = 21
+
+
 def _stomp(boss, goon):
     """Jumps onto a goon from behind; that stuns it for a while."""
     end = time.monotonic() + 12
-    while time.monotonic() < end and _free() and goon in boss.goons and goon.state == "Walk":
+    while time.monotonic() < end and _free() and goon in _goons(boss) and goon.state == "Walk":
         if (yield from _sidestep(boss)):
             continue
+        middle, spot = boss.getPos(render), goon.getPos(render)  # noqa: F821
+        if math.hypot(spot[0] - middle[0], spot[1] - middle[1]) < NEAR_CFO - 3:
+            break
         behind = render.getRelativePoint(goon, (0, -5, 0))  # noqa: F821
         seen = goon.getRelativePoint(world.toon(), (0, 0, 0))
         close = math.hypot(seen[0], seen[1])
+        if close > 16:
+            yield from move.walk(lambda: (behind[0], behind[1], None), 4, False, limit=1.5,  # noqa: B023
+                                 until=lambda: _gears(boss) is not None or not _free(),
+                                 around=lambda: _obstacles(boss))
+            continue
         if close < 7.5 and seen[1] < 1:
             move.hold("forward", True)
             move._turn(world.toon(), _heading_to(goon.getPos(render)))  # noqa: F821
@@ -574,7 +608,7 @@ def _stomp(boss, goon):
             behind = render.getRelativePoint(goon, (side, -3, 0))  # noqa: F821
         yield from run_to(behind, 1.5, 0.35)
     move.release_all()
-    return goon in boss.goons and goon.state in ("Stunned", "Recovery")
+    return goon in _goons(boss) and goon.state in ("Stunned", "Recovery")
 
 
 def _board(boss, crane):
@@ -594,8 +628,8 @@ def _board(boss, crane):
 
 def _obstacles(boss):
     """What to walk around: the boss, live goons and what they see in front of them."""
-    out = [(boss.getX(render), boss.getY(render), 14)]  # noqa: F821
-    for goon in boss.goons:
+    out = [(boss.getX(render), boss.getY(render), NEAR_CFO - 2)]  # noqa: F821
+    for goon in _goons(boss):
         if goon.state == "Walk":
             front = render.getRelativePoint(goon, (0, 4, 0))  # noqa: F821
             out.append((front[0], front[1], 9))
@@ -616,7 +650,12 @@ def cfo(boss):
             continue
         if (yield from _sidestep(boss)):
             continue
-        now = time.monotonic()
+        now, spot, middle = time.monotonic(), _me(), boss.getPos(render)  # noqa: F821
+        out = math.hypot(spot[0] - middle[0], spot[1] - middle[1])
+        if out < NEAR_CFO - 1:      # too close to him: straight away, he swats and kicks
+            away = [middle[k] + (spot[k] - middle[k]) / max(out, 1) * (NEAR_CFO + 3) for k in (0, 1)]
+            yield from run_to(away, 1.5, 1.5)
+            continue
         # The slender side cranes cannot lift safes and wake goons: leave them alone.
         cranes = [c for c in boss.cranes.values() if "Side" not in type(c).__name__
                   and not c.avId and tired.get(c, 0) < now]
@@ -624,13 +663,22 @@ def cfo(boss):
         ready = [(math.dist(here, c.root.getPos(render)), n, c) for n, c in enumerate(cranes)  # noqa: F821
                  if _cargo(boss, c)]
         if ready:
-            yield from _board(boss, min(ready)[2])
+            started = time.monotonic()
+            got = yield from _board(boss, min(ready)[2])
+            _report("crane", f"boarding took {time.monotonic() - started:.1f} s: {'done' if got else world.phase()}")
             continue
-        goons = [g for g in boss.goons if g.state == "Walk"]
-        useful = [g for g in goons if any(_reaches(c, g.getPos(render), 0) for c in boss.cranes.values()  # noqa: F821
-                                          if "Side" not in type(c).__name__)]
-        if useful:
-            goon = min(useful, key=lambda g: math.dist(here, g.getPos(render)))  # noqa: F821
+        def flat(a, b):
+            return math.hypot(a[0] - b[0], a[1] - b[1])
+        middle, best = boss.getPos(render), None  # noqa: F821
+        for goon in _goons(boss):
+            spot = goon.getPos(render)  # noqa: F821
+            if goon.state != "Walk" or flat(spot, middle) < NEAR_CFO:
+                continue        # he swats whoever comes that close
+            ways = [flat(spot, c.root.getPos(render)) for c in cranes if _reaches(c, spot, 0)]  # noqa: F821
+            if ways and (best is None or flat(here, spot) + min(ways) < best[0]):
+                best = flat(here, spot) + min(ways), goon
+        if best:
+            goon = best[1]
             done = yield from _stomp(boss, goon)
             _report("crane", f"stomp: {'stunned' if done else 'missed'}")
             continue

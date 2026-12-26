@@ -41,6 +41,9 @@ class Memory:
     def rest(self, key, seconds):
         self.tried[key] = self.clock() + seconds
 
+    def wake(self, key):
+        self.tried.pop(key, None)
+
     def resting(self, key):
         return self.tried.get(key, 0) > self.clock()
 
